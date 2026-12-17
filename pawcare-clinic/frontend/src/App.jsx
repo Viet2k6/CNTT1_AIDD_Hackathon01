@@ -8,26 +8,96 @@ const INITIAL_FORM = {
   nights: 2,
 };
 
+function formatVnd(amount) {
+  return `${Number(amount || 0).toLocaleString("vi-VN")} VND`;
+}
+
 export default function App() {
   const [today, setToday] = useState("...");
-  const [stays] = useState([]);
+  const [stays, setStays] = useState([]);
   const [form, setForm] = useState(INITIAL_FORM);
   const [statusFilter, setStatusFilter] = useState("");
   const [petNameFilter, setPetNameFilter] = useState("");
   const [reportDate, setReportDate] = useState("2026-12-26");
   const [banner, setBanner] = useState(null);
 
+  async function loadStays(nextPetName = petNameFilter, nextStatus = statusFilter) {
+    const params = new URLSearchParams();
+    if (nextPetName.trim()) params.set("petName", nextPetName);
+    if (nextStatus) params.set("status", nextStatus);
+    const query = params.toString() ? `?${params.toString()}` : "";
+    try {
+      const res = await fetch(`/api/stays${query}`);
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ type: "err", text: data.error || "Không thể tải danh sách đơn." });
+        return;
+      }
+      setStays(data);
+    } catch {
+      setBanner({ type: "err", text: "Không thể kết nối Backend khi tải danh sách đơn." });
+    }
+  }
+
   useEffect(() => {
     fetch("/api/health")
       .then((res) => res.json())
       .then((data) => setToday(data.today || "2026-12-20"))
       .catch(() => setBanner({ type: "err", text: "Chưa kết nối được Backend tại cổng 8080." }));
+    loadStays("", "");
   }, []);
+
+  async function handleCreateStay(e) {
+    e.preventDefault();
+    setBanner(null);
+    try {
+      const res = await fetch("/api/stays", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          petName: form.petName,
+          ownerName: form.ownerName,
+          kennelType: form.kennelType,
+          checkInDate: form.checkInDate,
+          nights: Number(form.nights),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ type: "err", text: data.error || "Tạo đơn thất bại." });
+        return;
+      }
+      setBanner({
+        type: "ok",
+        text: `Đã tạo đơn #${data.id} cho ${data.petName} (${formatVnd(data.totalPrice)}).`,
+      });
+      setForm(INITIAL_FORM);
+      await loadStays();
+    } catch {
+      setBanner({ type: "err", text: "Lỗi kết nối khi tạo đơn." });
+    }
+  }
+
+  async function handleCancelStay(stay) {
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/stays/${stay.id}/cancel`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ type: "err", text: data.error || "Huỷ đơn thất bại." });
+        return;
+      }
+      setBanner({ type: "ok", text: `Đã huỷ đơn #${data.id} (${data.petName}).` });
+      await loadStays();
+    } catch {
+      setBanner({ type: "err", text: "Lỗi kết nối khi huỷ đơn." });
+    }
+  }
 
   function notifyNotConnected(featureName) {
     setBanner({
       type: "err",
-      text: `Chức năng "${featureName}" chưa được cài đặt và ghép nối API.`,
+      text: `Chức năng "${featureName}" sẽ được ghép nối ở bước tiếp theo.`,
     });
   }
 
@@ -40,13 +110,7 @@ export default function App() {
 
       <div className="card">
         <h3>Tạo đơn lưu trú mới</h3>
-        <form
-          className="form-grid"
-          onSubmit={(e) => {
-            e.preventDefault();
-            notifyNotConnected("Tạo đơn lưu trú");
-          }}
-        >
+        <form className="form-grid" onSubmit={handleCreateStay}>
           <input
             placeholder="Tên thú cưng"
             value={form.petName}
@@ -98,7 +162,7 @@ export default function App() {
             <option value="CANCELLED">CANCELLED</option>
             <option value="COMPLETED">COMPLETED</option>
           </select>
-          <button type="button" onClick={() => notifyNotConnected("Lọc danh sách đơn")}>
+          <button type="button" onClick={() => loadStays(petNameFilter, statusFilter)}>
             Lọc
           </button>
         </div>
@@ -122,7 +186,7 @@ export default function App() {
           <tbody>
             {stays.length === 0 ? (
               <tr>
-                <td colSpan="11">Chưa có dữ liệu — sinh viên xây dựng API và ghép nối vào bảng này.</td>
+                <td colSpan="11">Không có đơn lưu trú nào phù hợp.</td>
               </tr>
             ) : (
               stays.map((stay) => (
@@ -133,11 +197,19 @@ export default function App() {
                   <td>{stay.kennelType}</td>
                   <td>{stay.checkInDate}</td>
                   <td>{stay.nights}</td>
-                  <td>{stay.totalPrice}</td>
-                  <td>{stay.totalFee || 0}</td>
+                  <td>{formatVnd(stay.totalPrice)}</td>
+                  <td>{formatVnd(stay.totalFee)}</td>
                   <td>{stay.rescheduleCount || 0}</td>
                   <td>{stay.status}</td>
-                  <td>-</td>
+                  <td>
+                    {stay.status === "BOOKED" ? (
+                      <button type="button" onClick={() => handleCancelStay(stay)}>
+                        Huỷ đơn
+                      </button>
+                    ) : (
+                      "-"
+                    )}
+                  </td>
                 </tr>
               ))
             )}
