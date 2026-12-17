@@ -1,0 +1,10 @@
+.idea/
+*.iml
+*.log
+.env
+**/.env
+**/build/
+**/.gradle/
+**/node_modules/
+**/dist/
+AIDD_Hackathon01_Exam01.pdf
