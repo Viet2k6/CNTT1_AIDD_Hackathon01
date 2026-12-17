@@ -1,5 +1,6 @@
 package com.pawcare.service;
 
+import com.pawcare.dto.CompleteStayRequest;
 import com.pawcare.dto.CreateStayRequest;
 import com.pawcare.dto.RescheduleRequest;
 import com.pawcare.dto.RescheduleResponse;
@@ -27,6 +28,8 @@ public class StayService {
   public static final int MAX_RESCHEDULES = 2;
   public static final int SMALL_PRICE_PER_NIGHT = 200_000;
   public static final int LARGE_PRICE_PER_NIGHT = 250_000;
+  public static final String VALID_LOYALTY_CODE = "PAW10";
+  public static final int MAX_LOYALTY_DISCOUNT = 100_000;
   private static final Set<String> VALID_STATUSES = Set.of("BOOKED", "CANCELLED", "COMPLETED");
   private static final DateTimeFormatter STRICT_DATE_FORMAT =
       DateTimeFormatter.ofPattern("uuuu-MM-dd").withResolverStyle(ResolverStyle.STRICT);
@@ -275,5 +278,49 @@ public class StayService {
       throw new ApiException(HttpStatus.NOT_FOUND, "Stay not found with id: " + id);
     }
     return rescheduleLogRepository.findByStayIdOrderByIdAsc(id);
+  }
+
+  @Transactional
+  public Stay completeStay(Long id, CompleteStayRequest request) {
+    Stay stay =
+        stayRepository
+            .findById(id)
+            .orElseThrow(
+                () -> new ApiException(HttpStatus.NOT_FOUND, "Stay not found with id: " + id));
+
+    if (!"BOOKED".equals(stay.getStatus())) {
+      throw new ApiException(
+          HttpStatus.CONFLICT,
+          "Only BOOKED stays can be completed (current status: " + stay.getStatus() + ")");
+    }
+
+    String rawCode = request == null ? null : request.getLoyaltyCode();
+    String normalizedCode = rawCode == null ? "" : rawCode.trim();
+    int discount = 0;
+
+    if (!normalizedCode.isEmpty()) {
+      if (!VALID_LOYALTY_CODE.equals(normalizedCode)) {
+        throw new ApiException(
+            HttpStatus.BAD_REQUEST,
+            "Invalid loyaltyCode: " + normalizedCode + " (only PAW10 is supported)");
+      }
+      if (stay.getNights() == null || stay.getNights() < 2) {
+        throw new ApiException(
+            HttpStatus.BAD_REQUEST,
+            "Loyalty code PAW10 requires at least 2 nights (current nights: "
+                + stay.getNights()
+                + ")");
+      }
+      discount = (int) Math.min(MAX_LOYALTY_DISCOUNT, Math.round(stay.getTotalPrice() * 0.10));
+    } else {
+      normalizedCode = null;
+    }
+
+    int finalAmount = stay.getTotalPrice() + stay.getTotalFee() - discount;
+    stay.setDiscount(discount);
+    stay.setFinalAmount(finalAmount);
+    stay.setLoyaltyCode(normalizedCode);
+    stay.setStatus("COMPLETED");
+    return stayRepository.save(stay);
   }
 }
